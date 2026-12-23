@@ -19,6 +19,7 @@
 - **TaCo-B** reaches **65.6% LaSOT AUC**, **81.8% TrackingNet AUC**, and **37.0% VastTrack AUC** at **50.4 FPS** on the RV1126B NPU.
 - **Zero per-frame attention.** All template operands are computed once per video and reused for every search frame.
 - **Validated pure FP16 per-frame graphs** on both edge devices for all three variants, with zero CPU fallback in the RKNN search graph.
+- **[NVIDIA DALI support](#training-with-nvidia-dali)** helps keep the GPU busy when CPU image preprocessing limits training throughput.
 
 ![LaSOT precision and VastTrack AUC versus edge graph throughput](assets/speed_accuracy_tradeoff.png)
 
@@ -311,7 +312,25 @@ CUDA_VISIBLE_DEVICES=0 python train.py --config configs/taco_t.yaml \
 bash scripts/train_taco_t.sh --data-root ./data --save-dir outputs/taco_t --resume auto
 ```
 
-Use `--batch-size` to adjust the **per-GPU** batch size. `--pipeline auto` selects DALI when available on CUDA and otherwise uses the PyTorch DataLoader. To require DALI, install `nvidia-dali-cuda120` in a compatible CUDA environment and pass `--pipeline dali`. `jpeg4py` is optional for image decoding.
+Use `--batch-size` to adjust the **per-GPU** batch size.
+
+#### Training with NVIDIA DALI
+
+Each training pair needs a template and a search image. At the default batch size of 32 pairs per GPU, that means decoding, cropping, and augmenting 64 images per GPU at every step. With a lightweight tracker like TaCo, the GPU can finish the forward and backward passes before the CPU has prepared the next batch.
+
+TaCo's optional DALI pipeline keeps pair sampling, file reads, and crop geometry on the CPU. DALI uses a mixed CPU/GPU decoder for JPEGs, then crops, augments, and normalizes both images on the GPU.
+
+All three configs default to `--pipeline auto`, which selects DALI on CUDA if it imports successfully and uses the PyTorch DataLoader otherwise. To require DALI, install the [NVIDIA package for your CUDA version](https://docs.nvidia.com/deeplearning/dali/user-guide/docs/installation.html) and pass `--pipeline dali`.
+
+```bash
+# CUDA 12 example, four GPUs
+python -m pip install nvidia-dali-cuda120
+bash scripts/train_taco_t.sh --data-root ./data --pipeline dali
+```
+
+Check the startup log for `pipeline=dali`. To measure the benefit on your hardware, compare training `FPS` (pairs per second) after warm-up with `--pipeline dali` and `--pipeline torch`, keeping the batch size and GPU count fixed. The PyTorch pipeline optionally uses `jpeg4py` for decoding.
+
+#### Single-GPU smoke test
 
 Run a short single-GPU smoke test using the GOT-10k training data and a separate output directory.
 
